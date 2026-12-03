@@ -155,11 +155,16 @@ write_tileserver_config "${FLOODMAP_DATA_ROOT}/base-maps"
 
 echo "starting tileserver-gl..."
 docker rm -f "$TILESERVER_CONTAINER" >/dev/null 2>&1 || true
+# --mount (not -v): if the /mnt/storage pool is not mounted, the source is missing
+# and Docker refuses to start the container, at boot included, instead of creating
+# an empty directory on cube's root disk and serving that. cube-storage-containers
+# and floodmap-terrain.service (RequiresMountsFor=/mnt/storage) start it once the
+# pool is back.
 docker run -d \
     --name "$TILESERVER_CONTAINER" \
     --restart unless-stopped \
     -p "${BIND_IP}:${TILESERVER_PORT}:8080" \
-    -v "${FLOODMAP_DATA_ROOT}/base-maps:/data:ro" \
+    --mount "type=bind,source=${FLOODMAP_DATA_ROOT}/base-maps,target=/data,readonly" \
     maptiler/tileserver-gl >/dev/null
 wait_for_url "${TILESERVER_URL}/health" "tileserver health"
 
