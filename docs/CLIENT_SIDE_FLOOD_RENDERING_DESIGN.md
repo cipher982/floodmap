@@ -175,9 +175,7 @@ class ElevationDataManager {
 ```python
 @router.get("/elevation-data/{z}/{x}/{y}.bin")
 async def get_elevation_data_tile(
-    z: int = Path(...),
-    x: int = Path(...),
-    y: int = Path(...)
+    z: int = Path(...), x: int = Path(...), y: int = Path(...)
 ):
     """Serve raw elevation data as binary uint16 array."""
 
@@ -196,8 +194,8 @@ async def get_elevation_data_tile(
         media_type="application/octet-stream",
         headers={
             "Cache-Control": "public, max-age=31536000, immutable",
-            "Content-Type": "application/octet-stream"
-        }
+            "Content-Type": "application/octet-stream",
+        },
     )
 ```
 
