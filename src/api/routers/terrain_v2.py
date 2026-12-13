@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Lock
 
 import httpx
 import numpy as np
+from cachetools import TTLCache
 from config import (
     BIRMINGHAM_HAND_COG_PATH,
     BIRMINGHAM_HAND_DATASET_VERSION,
@@ -22,6 +24,7 @@ from fastapi import Path as PathParam
 from pydantic import ValidationError
 from terrain import (
     U16_NODATA,
+    U16_TILE_BYTES,
     TerrainBatchRequest,
     TerrainLayer,
     TerrainManifest,
@@ -43,6 +46,9 @@ from terrain_manifest import (
 router = APIRouter(prefix="/api/v2/terrain", tags=["terrain-v2"])
 terrain_tile_cache = TerrainTileCache(TERRAIN_TILE_CACHE_DIR)
 REMOTE_TIMEOUT_SECONDS = 30.0
+# Bound each worker to 64 MiB of terrain payloads, without a second disk cache.
+_remote_tiles = TTLCache(maxsize=512, ttl=86400)
+_remote_tiles_lock = Lock()
 
 
 def remote_terrain_enabled(layer: str) -> bool:
@@ -94,6 +100,15 @@ def proxy_remote_terrain(path: str, request: Request) -> Response:
         "accept-encoding": encoding,
     }
     url = remote_terrain_url(path, request.scope.get("query_string", b""))
+    key = (url, encoding)
+    if is_tile:
+        with _remote_tiles_lock:
+            cached = _remote_tiles.get(key)
+        if cached is not None:
+            body, saved_headers = cached
+            return Response(
+                content=body, headers={**saved_headers, "X-Terrain-Proxy": "memory"}
+            )
     try:
         with request.app.state.terrain_client.stream(
             "GET", url, headers=headers
@@ -123,12 +138,14 @@ def proxy_remote_terrain(path: str, request: Request) -> Response:
             "x-terrain-source",
         }
     }
+    passthrough_headers["Access-Control-Allow-Origin"] = "*"
     if is_tile:
         passthrough_headers["vary"] = "Accept-Encoding"
         # Apply the public site's cache policy only to confirmed, versioned data.
         if (
             not IS_DEVELOPMENT
             and remote.status_code == 200
+            and 0 < len(payload) <= U16_TILE_BYTES
             and TERRAIN_REMOTE_DATASET_VERSION
             and remote.headers.get("x-terrain-dataset-version")
             == TERRAIN_REMOTE_DATASET_VERSION
@@ -136,7 +153,8 @@ def proxy_remote_terrain(path: str, request: Request) -> Response:
             and remote.headers.get("x-terrain-source") == "persistent-cache"
         ):
             passthrough_headers["cache-control"] = "public, max-age=86400"
-    passthrough_headers["Access-Control-Allow-Origin"] = "*"
+            with _remote_tiles_lock:
+                _remote_tiles[key] = (payload, passthrough_headers.copy())
     passthrough_headers["X-Terrain-Proxy"] = "remote"
     return Response(
         content=payload,

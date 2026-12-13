@@ -20,6 +20,9 @@ from routers import terrain_v2
 def test_remote_tile(monkeypatch, accept, coding, status):
     import brotli
 
+    monkeypatch.setattr(
+        terrain_v2, "_remote_tiles", terrain_v2.TTLCache(maxsize=2, ttl=60)
+    )
     raw = bytes(range(256)) * 512
     body = {"br": brotli.compress(raw), "gzip": gzip.compress(raw), "identity": raw}[
         coding
@@ -50,6 +53,13 @@ def test_remote_tile(monkeypatch, accept, coding, status):
         app.state.terrain_client = upstream
         response = client.get(
             "/api/v2/terrain/hand/v1/1/0/0.u16?v=1", headers={"Accept-Encoding": accept}
+        )
+        repeat = client.get(
+            "/api/v2/terrain/hand/v1/1/0/0.u16?v=1", headers={"Accept-Encoding": accept}
+        )
+        assert repeat.content == raw
+        assert repeat.headers["x-terrain-proxy"] == (
+            "memory" if status == "ok" else "remote"
         )
     assert response.content == raw
     assert int(response.headers["content-length"]) == len(body)

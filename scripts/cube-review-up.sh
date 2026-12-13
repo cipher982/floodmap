@@ -181,7 +181,7 @@ stop_existing_api
         ALLOW_MISSING_DATA="$ALLOW_MISSING_DATA" \
         TILESERVER_URL="$TILESERVER_URL" \
         "$UV_BIN" run --with rasterio --with affine \
-            uvicorn main:app --host "$BIND_IP" --port "$API_PORT" --log-level info \
+            uvicorn main:app --host "$BIND_IP" --port "$API_PORT" --log-level info --no-access-log \
             > "$LOG_FILE" 2>&1 &
     echo "$!" > "$PID_FILE"
 )
