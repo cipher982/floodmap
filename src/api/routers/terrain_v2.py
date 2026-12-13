@@ -7,11 +7,13 @@ import numpy as np
 from config import (
     BIRMINGHAM_HAND_COG_PATH,
     BIRMINGHAM_HAND_DATASET_VERSION,
+    IS_DEVELOPMENT,
     TERRAIN_CACHE_MAX_BYTES,
     TERRAIN_CACHE_PRUNE_INTERVAL_SECONDS,
     TERRAIN_CACHE_WRITE_THROUGH,
     TERRAIN_MANIFEST_PATH,
     TERRAIN_REMOTE_BASE_URL,
+    TERRAIN_REMOTE_DATASET_VERSION,
     TERRAIN_SAMPLE_CACHE_ZOOM,
     TERRAIN_TILE_CACHE_DIR,
 )
@@ -54,17 +56,50 @@ def remote_terrain_url(path: str, query_string: bytes = b"") -> str:
     return url
 
 
+def create_remote_client() -> httpx.Client:
+    # Sync endpoints run in worker threads and share one connection pool per process.
+    return httpx.Client(timeout=REMOTE_TIMEOUT_SECONDS, follow_redirects=True)
+
+
+def tile_encoding(header: str) -> str:
+    # Send a single supported coding. The origin checks substrings and ignores q=0.
+    choices = {}
+    for token in header.lower().split(","):
+        name, _, params = token.strip().partition(";")
+        name = name.strip()
+        if name not in ("br", "gzip", "identity"):
+            continue
+        try:
+            weight = float(params.strip().removeprefix("q=")) if params else 1
+        except ValueError:
+            continue
+        if 0 < weight <= 1:
+            choices[name] = weight
+    return (
+        max(("br", "gzip", "identity"), key=lambda k: choices.get(k, 0))
+        if choices
+        else "identity"
+    )
+
+
 def proxy_remote_terrain(path: str, request: Request) -> Response:
+    is_tile = path.endswith(".u16")
+    encoding = (
+        tile_encoding(request.headers.get("accept-encoding", ""))
+        if is_tile
+        else "identity"
+    )
     headers = {
         "accept": request.headers.get("accept", "*/*"),
-        "accept-encoding": "identity",
+        "accept-encoding": encoding,
     }
     url = remote_terrain_url(path, request.scope.get("query_string", b""))
     try:
-        with httpx.Client(
-            timeout=REMOTE_TIMEOUT_SECONDS, follow_redirects=True
-        ) as client:
-            remote = client.get(url, headers=headers)
+        with request.app.state.terrain_client.stream(
+            "GET", url, headers=headers
+        ) as remote:
+            # Preserve the stored Brotli bytes across both network hops.
+            payload = b"".join(remote.iter_raw())
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=503, detail="Remote terrain service unavailable"
@@ -77,6 +112,7 @@ def proxy_remote_terrain(path: str, request: Request) -> Response:
         in {
             "cache-control",
             "content-type",
+            "content-encoding",
             "etag",
             "vary",
             "x-cache",
@@ -87,10 +123,23 @@ def proxy_remote_terrain(path: str, request: Request) -> Response:
             "x-terrain-source",
         }
     }
+    if is_tile:
+        passthrough_headers["vary"] = "Accept-Encoding"
+        # Apply the public site's cache policy only to confirmed, versioned data.
+        if (
+            not IS_DEVELOPMENT
+            and remote.status_code == 200
+            and TERRAIN_REMOTE_DATASET_VERSION
+            and remote.headers.get("x-terrain-dataset-version")
+            == TERRAIN_REMOTE_DATASET_VERSION
+            and remote.headers.get("x-terrain-data-status") == "ok"
+            and remote.headers.get("x-terrain-source") == "persistent-cache"
+        ):
+            passthrough_headers["cache-control"] = "public, max-age=86400"
     passthrough_headers["Access-Control-Allow-Origin"] = "*"
     passthrough_headers["X-Terrain-Proxy"] = "remote"
     return Response(
-        content=remote.content,
+        content=payload,
         status_code=remote.status_code,
         media_type=remote.headers.get("content-type"),
         headers=passthrough_headers,

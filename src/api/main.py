@@ -202,6 +202,8 @@ app = FastAPI(
 @app.on_event("startup")
 async def startup_event():
     """Initialize shared HTTP client on startup."""
+    if TERRAIN_REMOTE_BASE_URL:
+        app.state.terrain_client = terrain_v2.create_remote_client()
     try:
         from http_client import get_http_client
 
@@ -214,6 +216,8 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     """Clean up shared HTTP client on shutdown."""
+    if TERRAIN_REMOTE_BASE_URL:
+        app.state.terrain_client.close()
     try:
         from http_client import close_http_client
 
