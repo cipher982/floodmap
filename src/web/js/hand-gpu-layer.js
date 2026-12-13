@@ -23,6 +23,7 @@ class FloodmapHandGpuLayer {
         this.vertexBuffer = null;
         this.vertexArray = null;
         this.tiles = new Map();
+        this.visibleTiles = new Set();
         this.active = false;
         this.supported = false;
         this.fallbackReason = '';
@@ -87,7 +88,7 @@ class FloodmapHandGpuLayer {
             ...this.stats,
             supported: this.supported,
             fallbackReason: this.fallbackReason,
-            tileTextureCount: Array.from(this.tiles.values()).filter((tile) => tile.texture).length,
+            tileTextureCount: this.stats.tileTextureCount,
             trackedTiles: this.tiles.size,
             active: this.active,
             showNoData: this.showNoData
@@ -148,6 +149,8 @@ class FloodmapHandGpuLayer {
             if (this.program) this.gl.deleteProgram(this.program);
         }
         this.tiles.clear();
+        this.stats.tileTextureCount = 0;
+        this.visibleTiles.clear();
         this.stopAnimation();
         this.map = null;
         this.gl = null;
@@ -162,7 +165,7 @@ class FloodmapHandGpuLayer {
         let tile = this.tiles.get(key);
         if (tile) {
             tile.lastUsed = ++this.sequence;
-            if (tile.state === 'evicted' && !tile.promise) {
+            if (tile.state === 'error' && tile.failures < 3 && performance.now() >= tile.retryAt) {
                 return this.loadTile(tile, signal);
             }
             return tile.promise || tile;
@@ -189,6 +192,7 @@ class FloodmapHandGpuLayer {
         tile.state = 'loading';
         tile.promise = this.renderer.loadTerrainTile('hand', tile.z, tile.x, tile.y, signal)
             .then((terrainData) => {
+                if (this.tiles.get(tile.key) !== tile) return null;
                 tile.data = terrainData;
                 tile.state = 'loaded';
                 tile.promise = null;
@@ -199,11 +203,14 @@ class FloodmapHandGpuLayer {
                 return tile;
             })
             .catch((error) => {
+                if (this.tiles.get(tile.key) !== tile) return null;
                 if (error?.name === 'AbortError') {
                     this.tiles.delete(tile.key);
                     return null;
                 }
                 tile.state = 'error';
+                tile.failures = (tile.failures || 0) + 1;
+                tile.retryAt = performance.now() + 5000 * tile.failures;
                 tile.promise = null;
                 this.stats.tileLoadErrors += 1;
                 return tile;
@@ -252,6 +259,12 @@ class FloodmapHandGpuLayer {
             tile.data
         );
 
+        // The shader discards every pixel below this tile's first wet level.
+        let minimum = this.nodataValue;
+        for (let i = 0; i < tile.data.length && minimum > 0; i++) {
+            if (tile.data[i] < minimum) minimum = tile.data[i];
+        }
+        tile.minimumDm = minimum;
         tile.texture = texture;
         tile.data = null;
         tile.state = 'ready';
@@ -264,7 +277,7 @@ class FloodmapHandGpuLayer {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, previousPremultiplyAlpha);
         gl.bindTexture(gl.TEXTURE_2D, previousTexture);
         gl.activeTexture(previousActiveTexture);
-        this.evictTextures();
+        if (this.stats.tileTextureCount > this.maxTextures) this.evictTextures();
     }
 
     evictTextures() {
@@ -284,8 +297,8 @@ class FloodmapHandGpuLayer {
         if (!this.active || !this.supported || !this.program) return;
         const matrix = this.resolveMatrix(matrixOrArgs);
         if (!matrix) return;
-        this.syncVisibleSourceTiles();
-        if (this.tiles.size === 0) return;
+        const visible = this.syncVisibleSourceTiles();
+        if (!visible.size) return;
 
         const start = performance.now();
         this.forceNextRender = false;
@@ -306,8 +319,9 @@ class FloodmapHandGpuLayer {
         gl.activeTexture(gl.TEXTURE0);
 
         let drawCalls = 0;
-        for (const tile of this.tiles.values()) {
+        for (const tile of visible) {
             if (!tile.texture) continue;
+            if (!this.showNoData && (tile.minimumDm === this.nodataValue || tile.minimumDm > this.thresholdDm)) continue;
             const bounds = this.tileBounds(tile);
             gl.bindTexture(gl.TEXTURE_2D, tile.texture);
             gl.uniform4f(this.uniforms.uTileBounds, bounds.x0, bounds.y0, bounds.x1, bounds.y1);
@@ -323,6 +337,7 @@ class FloodmapHandGpuLayer {
 
     startAnimation() {
         if (this.animationFrame || !this.map) return;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
         this.animationStartedAt = performance.now();
         const tick = () => {
             this.animationFrame = null;
@@ -340,7 +355,6 @@ class FloodmapHandGpuLayer {
     stopAnimation() {
         if (!this.animationFrame) return;
         if (typeof window !== 'undefined') {
-            window.cancelAnimationFrame(this.animationFrame);
             window.clearTimeout(this.animationFrame);
         }
         this.animationFrame = null;
@@ -353,14 +367,24 @@ class FloodmapHandGpuLayer {
 
     syncVisibleSourceTiles() {
         const sourceTiles = this.map?.style?.sourceCaches?.['elevation-tiles']?._tiles;
-        if (!sourceTiles) return;
+        // Retain recently visited textures for backtracking, but never blend
+        // stale zoom levels into the current view.
+        if (!sourceTiles) return new Set(this.tiles.values());
+        this.visibleTiles.clear();
         for (const mapTile of Object.values(sourceTiles)) {
             const canonical = mapTile?.tileID?.canonical;
             if (!canonical) continue;
             const { z, x, y } = canonical;
             if (!Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y)) continue;
-            void this.requestTile(z, x, y);
+            this.requestTile(z, x, y);
+            this.visibleTiles.add(this.tiles.get(this.tileKey(z, x, y)));
         }
+        if (this.tiles.size > this.maxTextures) {
+            for (const tile of this.tiles.values()) {
+                if (tile.state === 'error' && !this.visibleTiles.has(tile)) this.tiles.delete(tile.key);
+            }
+        }
+        return this.visibleTiles;
     }
 
     resolveMatrix(matrixOrArgs) {

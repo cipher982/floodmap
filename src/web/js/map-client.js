@@ -1070,51 +1070,31 @@ class FloodMapClient {
         const waterLevelVibe = document.getElementById('water-level-vibe');
 
         if (waterLevelSlider && waterLevelDisplay && waterLevelVibe) {
-            waterLevelSlider.addEventListener('input', (e) => {
-                const sliderValue = parseFloat(e.target.value);
-                const oldWaterLevel = this.currentWaterLevel;
-                this.currentWaterLevel = this.sliderToWaterLevel(sliderValue);
-
-                this.syncWaterLevelReadout(waterLevelDisplay, waterLevelVibe);
-                this.updateWaterLevelVibe(this.currentWaterLevel, waterLevelVibe);
-                this.updateActivePresetChip();
-
-                // Only update if water level actually changed
-                if (oldWaterLevel !== this.currentWaterLevel) {
-                    this.updateFloodLayer();
-                    this.schedulePermalinkUpdate();
-                    this.syncTerrain3dLink();
-                }
+            waterLevelSlider.addEventListener('input', () => {
+                this.setWaterLevel(this.sliderToWaterLevel(Number(waterLevelSlider.value)), false);
+            });
+            // Native steps on a logarithmic range skip whole meters or get stuck
+            // at the same rounded reading. Arrow keys adjust the actual depth.
+            waterLevelSlider.addEventListener('keydown', (event) => {
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
+                const direction = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key];
+                if (!direction) return;
+                event.preventDefault();
+                const dm = Math.round(this.currentWaterLevel * 10) + direction * (event.shiftKey ? 10 : 1);
+                this.setWaterLevel(Math.max(1, Math.min(100000, dm)) / 10);
             });
         }
+        this.syncLevelControlCopy();
         this.syncWaterLevelControls();
 
-        // Water level preset chips
-        const presetChips = document.querySelectorAll('.preset-chip');
-        presetChips.forEach(chip => {
-            chip.addEventListener('click', (e) => {
-                const targetLevel = parseFloat(e.target.dataset.level);
-                const chipLabel = (e.target.dataset.label || e.target.textContent || '').trim().slice(0, 50);
-
-                // Update slider position
-                const sliderValue = this.waterLevelToSlider(targetLevel);
-                waterLevelSlider.value = sliderValue;
-
-                // Update water level
-                const oldWaterLevel = this.currentWaterLevel;
-                this.currentWaterLevel = targetLevel;
-
-                this.syncWaterLevelControls();
-
-                // Trigger flood layer update if level changed
-                if (oldWaterLevel !== this.currentWaterLevel) {
-                    this.updateFloodLayer();
-                    this.schedulePermalinkUpdate();
-                    this.syncTerrain3dLink();
+        document.querySelectorAll('.preset-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                const level = Number(chip.dataset.level);
+                if (this.setWaterLevel(level)) {
                     this.trackEvent('hazard_layer_toggled', {
                         method: 'preset_chip',
-                        level_m: targetLevel,
-                        label: chipLabel,
+                        level_m: level,
+                        label: (chip.dataset.label || chip.textContent || '').trim().slice(0, 50),
                     });
                 }
             });
@@ -1170,14 +1150,24 @@ class FloodMapClient {
         });
     }
 
-    syncWaterLevelControls() {
+    setWaterLevel(level, moveThumb = true) {
+        if (!Number.isFinite(level) || level === this.currentWaterLevel) return false;
+        this.currentWaterLevel = level;
+        this.syncWaterLevelControls(moveThumb);
+        this.updateFloodLayer();
+        this.schedulePermalinkUpdate();
+        this.syncTerrain3dLink();
+        return true;
+    }
+
+    syncWaterLevelControls(moveThumb = true) {
         const waterLevelSlider = document.getElementById('water-level');
         const waterLevelDisplay = document.getElementById('water-level-display');
         const waterLevelVibe = document.getElementById('water-level-vibe');
 
-        this.syncLevelControlCopy();
         if (waterLevelSlider) {
-            waterLevelSlider.value = String(this.waterLevelToSlider(this.currentWaterLevel));
+            waterLevelSlider.setAttribute('aria-valuetext', this.currentWaterLevel + ' m');
+            if (moveThumb) waterLevelSlider.value = String(this.waterLevelToSlider(this.currentWaterLevel));
         }
         if (waterLevelDisplay) {
             this.syncWaterLevelReadout(waterLevelDisplay, waterLevelVibe);
@@ -1202,6 +1192,7 @@ class FloodMapClient {
             const level = Number.parseFloat(chip.dataset.level);
             const isActive = Number.isFinite(level) && Math.abs(level - this.currentWaterLevel) < 0.05;
             chip.classList.toggle('active', isActive);
+            chip.setAttribute('aria-pressed', String(isActive));
         });
     }
 
@@ -1232,9 +1223,9 @@ class FloodMapClient {
     }
 
     updateFloodLayer() {
-        if (!this.map || !this.map.loaded()) {
-            return;
-        }
+        if (!this.map) return;
+        // loaded() is false while panning or fetching any basemap tile.
+        // The last slider input must still reach the overlay during that time.
 
         const source = this.map.getSource('elevation-tiles');
         if (!source) return;
@@ -1255,6 +1246,7 @@ class FloodMapClient {
         }
 
         const nextTileUrl = this.getTileUrl();
+        if (this.activeTileUrl === nextTileUrl) return;
         if (this.elevationRenderer) {
             this.elevationRenderer.clearRenderedCache();
         }
