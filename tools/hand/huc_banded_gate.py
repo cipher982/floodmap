@@ -709,7 +709,7 @@ def parse_args() -> argparse.Namespace:
             "--reference-cog",
             type=Path,
             default=Path(
-                "/mnt/storage/floodmap/data/terrain/hand/huc4-0107-merrimack-buffer5km-clipped.tif"
+                "/scratch/floodmap/data/terrain/hand/huc4-0107-merrimack-buffer5km-clipped.tif"
             ),
         )
         subparser.add_argument(

@@ -287,13 +287,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--data-root",
         type=Path,
-        default=Path("/mnt/storage/floodmap/data"),
+        default=Path("/scratch/floodmap/data"),
         help="Floodmap data root for source rasters, COGs, and manifests.",
     )
     parser.add_argument(
         "--scratch-root",
         type=Path,
-        default=Path("/mnt/storage/floodmap/scratch"),
+        default=Path("/scratch/floodmap/scratch"),
         help="Floodmap scratch root for temporary conversion files.",
     )
     parser.add_argument(

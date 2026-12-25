@@ -7,7 +7,7 @@ REPO_ROOT="${REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 BIND_IP="${BIND_IP:-100.125.140.78}"
 API_PORT="${API_PORT:-18000}"
 TILESERVER_PORT="${TILESERVER_PORT:-18080}"
-FLOODMAP_DATA_ROOT="${FLOODMAP_DATA_ROOT:-/mnt/storage/floodmap/data}"
+FLOODMAP_DATA_ROOT="${FLOODMAP_DATA_ROOT:-/scratch/floodmap/data}"
 TERRAIN_MANIFEST_PATH="${TERRAIN_MANIFEST_PATH:-${FLOODMAP_DATA_ROOT}/terrain/manifest.json}"
 TERRAIN_CACHE_MAX_BYTES="${TERRAIN_CACHE_MAX_BYTES:-21474836480}"
 ENVIRONMENT="${ENVIRONMENT:-development}"
@@ -16,8 +16,8 @@ TILESERVER_URL="${TILESERVER_URL:-http://${BIND_IP}:${TILESERVER_PORT}}"
 API_URL="http://${BIND_IP}:${API_PORT}"
 TILESERVER_CONTAINER="${TILESERVER_CONTAINER:-floodmap-cube-tileserver}"
 UV_BIN="${UV_BIN:-/home/drose/.local/bin/uv}"
-LOG_FILE="${LOG_FILE:-/mnt/storage/floodmap/api-18000.log}"
-PID_FILE="${PID_FILE:-/mnt/storage/floodmap/api-18000.pid}"
+LOG_FILE="${LOG_FILE:-/scratch/floodmap/api-18000.log}"
+PID_FILE="${PID_FILE:-/scratch/floodmap/api-18000.pid}"
 SMOKE_LAT="${SMOKE_LAT:-33.5186}"
 SMOKE_LNG="${SMOKE_LNG:--86.8104}"
 SMOKE_ZOOM="${SMOKE_ZOOM:-11}"
@@ -155,10 +155,10 @@ write_tileserver_config "${FLOODMAP_DATA_ROOT}/base-maps"
 
 echo "starting tileserver-gl..."
 docker rm -f "$TILESERVER_CONTAINER" >/dev/null 2>&1 || true
-# --mount (not -v): if the /mnt/storage pool is not mounted, the source is missing
+# --mount (not -v): if the /scratch pool is not mounted, the source is missing
 # and Docker refuses to start the container, at boot included, instead of creating
 # an empty directory on cube's root disk and serving that. cube-storage-containers
-# and floodmap-terrain.service (RequiresMountsFor=/mnt/storage) start it once the
+# and floodmap-terrain.service (RequiresMountsFor=/scratch/floodmap) start it once the
 # pool is back.
 docker run -d \
     --name "$TILESERVER_CONTAINER" \

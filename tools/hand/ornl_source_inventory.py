@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_SOURCE_ROOTS = (
-    Path("/mnt/storage/floodmap/data/hand-precomputed/ornl-cfim-v0.21/source-zips"),
+    Path("/scratch/floodmap/data/hand-precomputed/ornl-cfim-v0.21/source-zips"),
     Path("/home/drose/floodmap-data/hand-precomputed/ornl-cfim-v0.21/source-zips"),
 )
 DEFAULT_EXPECTED_COUNT = 331

@@ -110,7 +110,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--manifest-root",
         type=Path,
-        default=Path("/mnt/storage/floodmap/data/terrain/manifests"),
+        default=Path("/scratch/floodmap/data/terrain/manifests"),
         help="Directory containing per-HUC ORNL manifests.",
     )
     parser.add_argument(

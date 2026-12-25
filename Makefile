@@ -47,7 +47,7 @@ tileserver: ## 🔧 Start tileserver only
 		maptiler/tileserver-gl
 
 cube-review: ## Start the Cube Tailscale review stack
-	@ssh cube 'cd /mnt/storage/floodmap/repo && scripts/cube-review-up.sh'
+	@ssh cube 'cd /scratch/floodmap/repo && scripts/cube-review-up.sh'
 
 # Start API server only
 website: ## 🔧 Start API server only

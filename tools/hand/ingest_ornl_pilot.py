@@ -19,8 +19,8 @@ from tools.hand.build_ornl_combined_manifest import (
     validate_huc,
 )
 
-DEFAULT_DATA_ROOT = Path("/mnt/storage/floodmap/data")
-DEFAULT_SCRATCH_ROOT = Path("/mnt/storage/floodmap/scratch")
+DEFAULT_DATA_ROOT = Path("/scratch/floodmap/data")
+DEFAULT_SCRATCH_ROOT = Path("/scratch/floodmap/scratch")
 DEFAULT_SOURCE_ROOTS = [
     DEFAULT_DATA_ROOT / "hand-precomputed" / "ornl-cfim-v0.21" / "source-zips",
     Path("/home/drose/floodmap-data/hand-precomputed/ornl-cfim-v0.21/source-zips"),
