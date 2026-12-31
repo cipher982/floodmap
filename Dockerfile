@@ -23,6 +23,8 @@ COPY pyproject.toml uv.lock ./
 
 # Install dependencies using uv (only core serving dependencies)
 RUN uv sync --frozen --no-dev
+# `uv run` must use what is installed here, not download development tools at start.
+ENV UV_NO_SYNC=1
 
 # Copy application source code
 COPY src/ ./src/
